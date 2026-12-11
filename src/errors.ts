@@ -52,6 +52,24 @@ export class CliError extends Error {
   }
 }
 
+function endSentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
+/** One entry of a 400's `issues`: a string, or `{ message, line?, column? }`. */
+function describeIssue(issue: unknown): string {
+  if (typeof issue === "string") return issue;
+  if (issue && typeof issue === "object" && !Array.isArray(issue)) {
+    const { message, line, column } = issue as Record<string, unknown>;
+    if (typeof message === "string") {
+      if (typeof line !== "number") return message;
+      const where = typeof column === "number" ? `line ${line}, column ${column}` : `line ${line}`;
+      return `${where}: ${message}`;
+    }
+  }
+  return JSON.stringify(issue);
+}
+
 /** The server's own error sentence, when it sent one. */
 function serverMessage(error: CocoApiError): string | undefined {
   const body = error.body;
@@ -124,11 +142,15 @@ export function describeError(error: unknown): { message: string; exitCode: numb
     const issues =
       body && typeof body === "object" && Array.isArray((body as { issues?: unknown }).issues)
         ? ((body as { issues: unknown[] }).issues as unknown[])
-            .map((issue) => `  → ${typeof issue === "string" ? issue : JSON.stringify(issue)}`)
+            .map(describeIssue)
+            // A refused JSON or YAML page already spells its issues out in
+            // the message; listing them again underneath says nothing new.
+            .filter((issue) => !detail?.includes(issue))
+            .map((issue) => `  → ${issue}`)
             .join("\n")
         : "";
     return {
-      message: `Invalid input (400): ${detail ?? "the API rejected the request"}.${issues ? `\n${issues}` : ""}`,
+      message: `Invalid input (400): ${endSentence(detail ?? "the API rejected the request")}${issues ? `\n${issues}` : ""}`,
       exitCode: EXIT.usage,
     };
   }

@@ -5,7 +5,7 @@
 // clear 412 conflict message (exit code 6), never a silent overwrite.
 
 import type { Command } from "commander";
-import { CocoNotFoundError } from "coconut-sdk";
+import { CocoNotFoundError, pageFormatFromPath } from "coconut-sdk";
 import { editInEditor } from "../editor.js";
 import { CliError, EXIT } from "../errors.js";
 import { parseKeyValues } from "../kv.js";
@@ -14,6 +14,31 @@ import { formatWhen } from "../output.js";
 import type { Output } from "../output.js";
 import type { CliRuntime } from "../runtime.js";
 import { attachGlobals, collect, contextFor, ellipsize, integer, readContent } from "./helpers.js";
+
+/**
+ * Print a page read as its source. Markdown ends in exactly one newline, as
+ * it always has. A JSON or YAML page is written byte for byte: whether the
+ * document ends in a newline is part of the document.
+ */
+export function printPageSource(out: Output, path: string, source: string): void {
+  if (pageFormatFromPath(path) === "markdown") out.result(source.replace(/\n$/, ""));
+  else out.raw(source);
+}
+
+/**
+ * What `page put`, `page edit` and `personal put` send for a body read from a
+ * file, stdin or the editor. A Markdown page is folded (see `foldForWrite`).
+ * A JSON or YAML page (path ending in .json, .yaml or .yml) never is: its
+ * body is the document, and in YAML a leading `---` block is the first
+ * document of the file, not frontmatter.
+ */
+export function foldPageForWrite(
+  out: Output,
+  path: string,
+  source: string,
+): { title?: string; frontmatter?: Record<string, unknown>; content: string } {
+  return pageFormatFromPath(path) === "markdown" ? foldForWrite(out, source) : { content: source };
+}
 
 /**
  * The REST surface stores `content` verbatim (no server-side fold), so the
@@ -60,15 +85,24 @@ export function registerPageCommands(root: Command, runtime: CliRuntime): void {
         "  coco page put deals/acme --title 'Acme' --template deal-memo \\",
         "    --metadata stage=sourcing --metadata conviction-score=0.4 < memo.md",
         "  coco page edit deals/acme     # $EDITOR round-trip with If-Match",
+        "",
+        "A path ending in .json, .yaml or .yml is a JSON or YAML page: the body is",
+        "stored exactly as given, refused if it does not parse (the error names the",
+        "line and column), and takes no frontmatter.",
+        "",
+        "  coco page put ops/config/runtime.yaml < runtime.yaml",
+        "  coco page get ops/config/runtime.yaml > runtime.yaml",
       ].join("\n"),
     );
 
   attachGlobals(
     page
       .command("get")
-      .description("read a page as markdown (default) or the JSON envelope (--json)")
+      .description(
+        "read a page as its source (default: markdown, or the document of a .json/.yaml page) or the JSON envelope (--json)",
+      )
       .argument("<path>", "page path (<space>/<path>)")
-      .option("--md", "markdown output (the default)")
+      .option("--md", "source output (the default)")
       .option("--version <n>", "read a historical version", integer("--version")),
   ).action(async (path: string, options: { version?: number; md?: boolean }, command: Command) => {
     const context = contextFor(runtime, command);
@@ -76,8 +110,8 @@ export function registerPageCommands(root: Command, runtime: CliRuntime): void {
       const result = await context.client.pages.get(path, { version: options.version });
       return context.out.emitJson(result);
     }
-    const markdown = await context.client.pages.getMarkdown(path, { version: options.version });
-    context.out.result(markdown.replace(/\n$/, ""));
+    const source = await context.client.pages.getSource(path, { version: options.version });
+    printPageSource(context.out, path, source);
   });
 
   attachGlobals(
@@ -87,7 +121,7 @@ export function registerPageCommands(root: Command, runtime: CliRuntime): void {
       .argument("<path>", "page path (<space>/<path>)")
       .option(
         "-f, --file <file>",
-        "markdown body file ('-' for stdin; piped stdin is read implicitly when creating)",
+        "body file ('-' for stdin; piped stdin is read implicitly when creating)",
       )
       .option("--title <title>", "page title")
       .option(
@@ -132,7 +166,7 @@ export function registerPageCommands(root: Command, runtime: CliRuntime): void {
       // proceed (creating without a template); use `--file -` elsewhere.
       const bodyRequired = current === null && options.template === undefined;
       const raw = await readContent(runtime, options.file, { implicitStdin: bodyRequired });
-      const folded = raw === undefined ? undefined : foldForWrite(context.out, raw);
+      const folded = raw === undefined ? undefined : foldPageForWrite(context.out, path, raw);
       const title = options.title ?? folded?.title;
       const frontmatter =
         flagFrontmatter || folded?.frontmatter
@@ -202,15 +236,16 @@ export function registerPageCommands(root: Command, runtime: CliRuntime): void {
     // Read the version first, then the markdown *of that version*, so the
     // If-Match write is anchored to exactly what was edited.
     const current = await context.client.pages.get(path);
-    const markdown = await context.client.pages.getMarkdown(path, { version: current.version });
-    const edited = editInEditor(runtime.env, markdown, path);
+    const source = await context.client.pages.getSource(path, { version: current.version });
+    const edited = editInEditor(runtime.env, source, path);
     if (!edited.changed) {
       context.out.info("No changes; nothing to update.");
       return;
     }
-    // The served markdown starts with a rendered `---` block; fold it back
+    // A Markdown page is served under a rendered `---` block; fold it back
     // into title/frontmatter so it round-trips instead of nesting in content.
-    const folded = foldForWrite(context.out, edited.content);
+    // A JSON or YAML page is served as its document and goes back unfolded.
+    const folded = foldPageForWrite(context.out, path, edited.content);
     const result = await context.client.pages.update(path, {
       title: folded.title,
       frontmatter: folded.frontmatter,

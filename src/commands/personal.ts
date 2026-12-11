@@ -8,7 +8,7 @@ import { CliError, EXIT } from "../errors.js";
 import { formatWhen } from "../output.js";
 import type { CliRuntime } from "../runtime.js";
 import { attachGlobals, contextFor, integer, readContent } from "./helpers.js";
-import { foldForWrite } from "./page.js";
+import { foldPageForWrite, printPageSource } from "./page.js";
 
 export function registerPersonalCommands(root: Command, runtime: CliRuntime): void {
   const personal = root
@@ -38,7 +38,7 @@ export function registerPersonalCommands(root: Command, runtime: CliRuntime): vo
   attachGlobals(
     personal
       .command("get")
-      .description("read one personal page as markdown (--json for the envelope)")
+      .description("read one personal page as its source (--json for the envelope)")
       .argument("<path>", "path relative to the personal space (e.g. notes/today)")
       .option("--version <n>", "read a historical version", integer("--version")),
   ).action(async (path: string, options: { version?: number }, command: Command) => {
@@ -47,8 +47,8 @@ export function registerPersonalCommands(root: Command, runtime: CliRuntime): vo
       const result = await context.client.personal.get(path, { version: options.version });
       return context.out.emitJson(result);
     }
-    const markdown = await context.client.personal.getMarkdown(path, { version: options.version });
-    context.out.result(markdown.replace(/\n$/, ""));
+    const source = await context.client.personal.getSource(path, { version: options.version });
+    printPageSource(context.out, path, source);
   });
 
   attachGlobals(
@@ -58,7 +58,7 @@ export function registerPersonalCommands(root: Command, runtime: CliRuntime): vo
       .argument("<path>", "path relative to the personal space")
       .option(
         "-f, --file <file>",
-        "markdown body ('-' for stdin; piped stdin is read implicitly when creating)",
+        "body file ('-' for stdin; piped stdin is read implicitly when creating)",
       )
       .option("--title <title>", "page title"),
   ).action(async (path: string, options: { file?: string; title?: string }, command: Command) => {
@@ -81,7 +81,7 @@ export function registerPersonalCommands(root: Command, runtime: CliRuntime): vo
         EXIT.usage,
       );
     }
-    const folded = raw === undefined ? undefined : foldForWrite(context.out, raw);
+    const folded = raw === undefined ? undefined : foldPageForWrite(context.out, path, raw);
     const result = await context.client.personal.write(path, {
       title: options.title ?? folded?.title,
       frontmatter: folded?.frontmatter,

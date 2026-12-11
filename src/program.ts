@@ -20,7 +20,7 @@ import { attachGlobals } from "./commands/helpers.js";
 import { describeError, EXIT } from "./errors.js";
 import type { CliRuntime } from "./runtime.js";
 
-export const CLI_VERSION = "0.3.0";
+export const CLI_VERSION = "0.4.0";
 
 export function buildProgram(runtime: CliRuntime): Command {
   const program = new Command("coco");

@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { editFileName } from "./editor.js";
 import { runCli } from "./program.js";
 import type { CliRuntime } from "./runtime.js";
 
@@ -246,6 +247,109 @@ describe("page put create-vs-update", () => {
     const code = await harness.run(["page", "put", "deals/acme", "--file", contentFile]);
     expect(code).toBe(6);
     expect(harness.stderr()).toContain("Concurrent edit");
+  });
+});
+
+describe("JSON and YAML pages", () => {
+  // In YAML this is two documents. Folded as frontmatter, the first would
+  // vanish into title/frontmatter and only the second would be stored.
+  const yaml = "---\ntitle: staging\nreplicas: 2\n---\ntitle: production\n";
+
+  it("puts a YAML page verbatim instead of folding its first document away", async () => {
+    const harness = makeHarness([
+      { status: 404, body: { error: "Not found" } },
+      { status: 201, body: { path: "ops/runtime.yaml", version: 1 } },
+    ]);
+    const file = join(dir, "runtime.yaml");
+    writeFileSync(file, yaml);
+    expect(await harness.run(["page", "put", "ops/runtime.yaml", "--file", file])).toBe(0);
+    expect(harness.requests[1].url.pathname).toBe("/pages/ops/runtime.yaml");
+    expect(harness.requests[1].body).toEqual({ content: yaml });
+    expect(harness.stderr()).not.toContain("---");
+  });
+
+  it("still folds the same text on a Markdown page", async () => {
+    const harness = makeHarness([
+      { status: 404, body: { error: "Not found" } },
+      { status: 201, body: { path: "ops/runtime", version: 1 } },
+    ]);
+    const file = join(dir, "runtime.md");
+    writeFileSync(file, "---\ntitle: Runtime\nowner: ops\n---\n\n# Runtime\n");
+    expect(await harness.run(["page", "put", "ops/runtime", "--file", file])).toBe(0);
+    expect(harness.requests[1].body).toEqual({
+      title: "Runtime",
+      frontmatter: { owner: "ops" },
+      content: "# Runtime\n",
+    });
+  });
+
+  it("puts a personal JSON page verbatim", async () => {
+    const harness = makeHarness([
+      { status: 404, body: { error: "Not found" } },
+      { status: 201, body: { path: "personal/prefs.json", version: 1 } },
+    ]);
+    const file = join(dir, "prefs.json");
+    writeFileSync(file, '{"theme": "dark"}\n');
+    expect(await harness.run(["personal", "put", "prefs.json", "--file", file])).toBe(0);
+    expect(harness.requests[1].body).toMatchObject({ content: '{"theme": "dark"}\n' });
+    expect((harness.requests[1].body as { frontmatter?: unknown }).frontmatter).toBeUndefined();
+  });
+
+  it("gets the document as it is stored", async () => {
+    const harness = makeHarness([{ body: yaml }]);
+    expect(await harness.run(["page", "get", "ops/runtime.yaml"])).toBe(0);
+    expect(harness.stdout()).toBe(yaml);
+  });
+
+  it("neither adds nor removes a final newline on a structured page", async () => {
+    for (const [args, document] of [
+      [["page", "get", "ops/cards.json"], '{"cards": []}'],
+      [["page", "get", "ops/runtime.yaml"], "a: 1\n\n"],
+      [["personal", "get", "prefs.json"], '{"theme": "dark"}'],
+      [["personal", "get", "prefs.yaml"], "theme: dark\n"],
+    ] as const) {
+      const harness = makeHarness([{ body: document }]);
+      expect(await harness.run([...args])).toBe(0);
+      expect(harness.stdout()).toBe(document);
+    }
+  });
+
+  it("still ends a Markdown page in exactly one newline", async () => {
+    for (const body of ["# Title", "# Title\n"]) {
+      const harness = makeHarness([{ body }]);
+      expect(await harness.run(["page", "get", "ops/notes"])).toBe(0);
+      expect(harness.stdout()).toBe("# Title\n");
+    }
+  });
+
+  it("shows where a refused document went wrong", async () => {
+    const harness = makeHarness([
+      { status: 404, body: { error: "Not found" } },
+      {
+        status: 400,
+        body: {
+          error:
+            '"ops/cards.json" is a JSON page and its content is not valid JSON: line 2, column 18: A trailing comma is not allowed before "]". Nothing was written.',
+          reasonCode: "invalid_content",
+          path: "ops/cards.json",
+          format: "json",
+          issues: [{ message: 'A trailing comma is not allowed before "]".', line: 2, column: 18 }],
+        },
+      },
+    ]);
+    const file = join(dir, "cards.json");
+    writeFileSync(file, '{\n  "cards": [1, 2,]\n}');
+    expect(await harness.run(["page", "put", "ops/cards.json", "--file", file])).not.toBe(0);
+    expect(harness.stderr()).toContain("line 2, column 18");
+    expect(harness.stderr()).toContain("Nothing was written");
+  });
+
+  it("names the edit file after the document so the editor knows what it is", () => {
+    expect(editFileName("ops/config/runtime.yaml")).toBe("ops-config-runtime.yaml");
+    expect(editFileName("ops/cards.json")).toBe("ops-cards.json");
+    expect(editFileName("ops/pipeline.yml")).toBe("ops-pipeline.yml");
+    expect(editFileName("deals/acme")).toBe("deals-acme.md");
+    expect(editFileName("ops/v1.2")).toBe("ops-v1.2.md");
   });
 });
 

@@ -47,6 +47,14 @@ export class Output {
     this.stdout.write(`${text}\n`);
   }
 
+  /**
+   * Bytes on stdout exactly as given, with no newline added or removed: a
+   * JSON or YAML page's document, so `page get x.yaml > x.yaml` is the page.
+   */
+  raw(text: string): void {
+    this.stdout.write(text);
+  }
+
   /** Informational chatter → stderr; silenced by --quiet. */
   info(text: string): void {
     if (!this.quiet) this.stderr.write(`${text}\n`);

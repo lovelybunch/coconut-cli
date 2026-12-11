@@ -1,16 +1,25 @@
-// $EDITOR round-trip for `coco page edit`: write markdown to a temp file,
-// hand it to the user's editor (VISUAL, then EDITOR — both may carry
-// arguments, e.g. "code --wait"), and read the result back.
+// $EDITOR round-trip for `coco page edit`: write the page's source to a temp
+// file, hand it to the user's editor (VISUAL, then EDITOR — both may carry
+// arguments, e.g. "code --wait"), and read the result back. The temp file
+// keeps a .json / .yaml / .yml extension so the editor highlights and lints
+// the document as what it is; everything else is a .md file.
 
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pageFormatFromPath } from "coconut-sdk";
 import { CliError, EXIT } from "./errors.js";
 
 export interface EditResult {
   content: string;
   changed: boolean;
+}
+
+/** Temp file name for editing the page at `path`. */
+export function editFileName(path: string): string {
+  const name = path.replace(/[^a-zA-Z0-9._-]+/g, "-");
+  return pageFormatFromPath(path) === "markdown" ? `${name}.md` : name;
 }
 
 export function editInEditor(
@@ -26,7 +35,7 @@ export function editInEditor(
     );
   }
   const dir = mkdtempSync(join(tmpdir(), "coco-edit-"));
-  const file = join(dir, `${filenameHint.replace(/[^a-zA-Z0-9._-]+/g, "-")}.md`);
+  const file = join(dir, editFileName(filenameHint));
   try {
     writeFileSync(file, initialContent, { mode: 0o600 });
     // Through the shell so EDITOR values with arguments work.

@@ -157,6 +157,18 @@ block of flat `key: value` lines in content you provide is folded into
 title/frontmatter client-side (the REST API stores content verbatim); for
 nested structures use `--frontmatter` with one-line JSON.
 
+A path ending in `.json`, `.yaml` or `.yml` is a JSON or YAML page. Its body
+is the document, sent exactly as given and never folded; the server refuses
+one that does not parse and says where (exit 2), and these pages take no
+frontmatter. `page get` prints the document, and `page edit` opens it in a
+temp file with the same extension so your editor treats it as what it is.
+
+```bash
+coco page put ops/config/runtime.yaml < runtime.yaml
+coco page get ops/config/runtime.yaml > runtime.yaml
+coco page edit ops/config/cards.json
+```
+
 `coco inbox` is for humans: it lists what needs your attention (page activity
 in spaces you edit, your agents' run outcomes, membership events) and marks
 items read. Rows that need you rather than merely inform you (a failed run,
